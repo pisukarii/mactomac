@@ -9,6 +9,18 @@ OUT=build
 VERSION=0.1.1
 mkdir -p "$OUT"
 
+# 署名: キーチェーンに「MacToMac Self-Signed」証明書があればそれで署名する。
+# 同じ証明書で署名すると、作り直しても macOS が同じアプリと見なし、
+# 画面収録・アクセシビリティなどの許可が引き継がれる。無ければ ad-hoc 署名。
+SIGN_NAME="${SIGN_NAME:-MacToMac Self-Signed}"
+SIGN_ID=$(security find-identity -p codesigning 2>/dev/null | grep "\"$SIGN_NAME\"" | head -1 | awk '{print $2}')
+if [ -n "$SIGN_ID" ]; then
+    echo "▶ 署名: $SIGN_NAME ($SIGN_ID)"
+else
+    SIGN_ID="-"
+    echo "▶ 署名: ad-hoc(作り直すたびに許可のやり直しが必要)"
+fi
+
 echo "▶ 送信アプリ(arm64)をビルド"
 swift build -c release --product MacToMacSender --arch arm64
 SENDER_BIN="$(swift build -c release --product MacToMacSender --arch arm64 --show-bin-path)/MacToMacSender"
@@ -58,7 +70,7 @@ make_app() {
 </dict>
 </plist>
 PLIST
-    codesign --force --sign - "$app" >/dev/null
+    codesign --force --sign "$SIGN_ID" "$app" >/dev/null 2>&1
     echo "  ✓ $app"
 }
 
