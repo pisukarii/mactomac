@@ -14,6 +14,19 @@ final class StreamSession: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stopped = false
     private var lastPixelBuffer: CVPixelBuffer?
 
+    // 統計(1秒ごとに取り出してリセット)
+    private let statsLock = NSLock()
+    private var sentFrames = 0
+    private var skippedFrames = 0
+    private var sentBytes = 0
+
+    func takeStats() -> (sent: Int, skipped: Int, bytes: Int) {
+        statsLock.lock(); defer { statsLock.unlock() }
+        let r = (sentFrames, skippedFrames, sentBytes)
+        sentFrames = 0; skippedFrames = 0; sentBytes = 0
+        return r
+    }
+
     var onError: ((String) -> Void)?
 
     init(virtualDisplay: VirtualDisplay, encoder: VideoEncoder, connection: FramedConnection) {
@@ -104,7 +117,10 @@ final class StreamSession: NSObject, SCStreamOutput, SCStreamDelegate {
 
         lastPixelBuffer = pb
         // 回線が詰まっていたら、このフレームは圧縮せずに捨てる(遅延をためない)
-        if connection.pendingSends > 4 { return }
+        if connection.pendingSends > 4 {
+            statsLock.lock(); skippedFrames += 1; statsLock.unlock()
+            return
+        }
         encoder.encode(pb, pts: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
     }
 
@@ -131,5 +147,6 @@ final class StreamSession: NSObject, SCStreamOutput, SCStreamDelegate {
         d.append(keyframe ? 1 : 0)
         d.append(data)
         connection.send(.videoFrame, d)
+        statsLock.lock(); sentFrames += 1; sentBytes += d.count; statsLock.unlock()
     }
 }

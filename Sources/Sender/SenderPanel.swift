@@ -17,6 +17,9 @@ struct SenderPanel: View {
             if !c.detailText.isEmpty {
                 Text(c.detailText).font(.caption).foregroundStyle(.secondary)
             }
+            if !c.statsText.isEmpty {
+                Text(c.statsText).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
             if let err = c.errorText {
                 Text(err).font(.caption).foregroundStyle(.red)
             }
@@ -39,7 +42,8 @@ struct SenderPanel: View {
                 Text("画質")
                 Spacer()
                 Picker("", selection: $c.quality) {
-                    Text("Retina（くっきり）").tag(Quality.retina)
+                    Text("Retina（最高画質・重い）").tag(Quality.retina)
+                    Text("バランス（おすすめ）").tag(Quality.balanced)
                     Text("標準（軽い）").tag(Quality.standard)
                 }
                 .labelsHidden()
@@ -54,6 +58,8 @@ struct SenderPanel: View {
                     Text("60 Mbps").tag(60)
                     Text("100 Mbps").tag(100)
                     Text("200 Mbps").tag(200)
+                    Text("300 Mbps（ケーブル向け）").tag(300)
+                    Text("500 Mbps（ケーブル向け）").tag(500)
                 }
                 .labelsHidden()
                 .fixedSize()

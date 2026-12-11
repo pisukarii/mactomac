@@ -38,6 +38,10 @@ struct DisplayPanel: View {
                 Text(c.status).font(.system(size: 13, weight: .semibold))
             }
 
+            if !c.statsText.isEmpty {
+                Text(c.statsText).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+
             if c.connectedName != nil {
                 Button(c.isHidden ? "MacBookの画面を表示" : "一時的に隠す（iMacに戻る）") { c.toggleHidden() }
                     .controlSize(.small)

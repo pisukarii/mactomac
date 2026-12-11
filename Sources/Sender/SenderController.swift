@@ -10,8 +10,21 @@ private let debugEnabled = ProcessInfo.processInfo.environment["MACTOMAC_DEBUG"]
 func debugLog(_ s: String) { if debugEnabled { NSLog("MacToMac: \(s)") } }
 
 enum Quality: String, CaseIterable, Identifiable {
-    case retina, standard
+    /// Retina で作って、5K のまま送る(いちばん重い)
+    case retina
+    /// Retina で作って、4K 相当(75%)に縮めて送る。iMac 側で引き伸ばす
+    case balanced
+    /// 等倍(Retina なし)。いちばん軽い
+    case standard
     var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .retina: return "Retina"
+        case .balanced: return "バランス"
+        case .standard: return "標準"
+        }
+    }
 }
 
 /// iMac までの経路。数字が大きいほど速い。
@@ -116,7 +129,7 @@ final class SenderController: ObservableObject {
 
     private init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["quality": Quality.retina.rawValue, "bitrateMbps": 60, "keepAwakeWithLidClosed": true])
+        d.register(defaults: ["quality": Quality.balanced.rawValue, "bitrateMbps": 60, "keepAwakeWithLidClosed": true])
         if let raw = d.string(forKey: "connectMode"), let m = ConnectMode(rawValue: raw) {
             connectMode = m
         } else if d.object(forKey: "thunderboltOnly") != nil {
@@ -125,7 +138,7 @@ final class SenderController: ObservableObject {
         } else {
             connectMode = .wired
         }
-        quality = Quality(rawValue: d.string(forKey: "quality") ?? "") ?? .retina
+        quality = Quality(rawValue: d.string(forKey: "quality") ?? "") ?? .balanced
         bitrateMbps = d.integer(forKey: "bitrateMbps")
         keepAwakeWithLidClosed = d.bool(forKey: "keepAwakeWithLidClosed")
         launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -300,9 +313,8 @@ final class SenderController: ObservableObject {
 
         let codec: VideoCodecID = hello.hevcDecode ? .hevc : .h264
         let receiverIsRetina = hello.pixelWidth >= hello.pointWidth * 2 - 2
-        var hiDPI = quality == .retina && receiverIsRetina
-        // H.264 は 4096px 幅が上限
-        if codec == .h264 && hello.pointWidth * 2 > 4096 { hiDPI = false }
+        let hiDPI = quality != .standard && receiverIsRetina
+        let quality = self.quality
 
         let name = "MacToMac (\(hello.name))"
         guard let vd = VirtualDisplay(name: name, pointWidth: hello.pointWidth, pointHeight: hello.pointHeight,
@@ -317,7 +329,16 @@ final class SenderController: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
             guard let self, self.conn === c, self.virtualDisplay === vd else { return }
             vd.selectBestMode()
-            let (pw, ph) = vd.currentPixelSize
+            var (pw, ph) = vd.currentPixelSize
+            // 送る大きさ(取り込み時に縮める)
+            var scale = 1.0
+            if hiDPI && quality == .balanced { scale = 0.75 }
+            // H.264 は幅 4096px まで
+            if codec == .h264 && Double(pw) * scale > 4096 { scale = 4096 / Double(pw) }
+            if scale < 1 {
+                pw = Int(Double(pw) * scale) & ~1
+                ph = Int(Double(ph) * scale) & ~1
+            }
 
             let encoder = VideoEncoder(codec: codec, bitrate: self.bitrateMbps * 1_000_000)
             let s = StreamSession(virtualDisplay: vd, encoder: encoder, connection: c)
@@ -333,17 +354,33 @@ final class SenderController: ObservableObject {
 
             self.connectedName = hello.name
             self.status = "\(hello.name) に表示中"
-            self.streamInfo = "\(hello.pointWidth)×\(hello.pointHeight)\(hiDPI ? "（Retina）" : "") ・ \(codec == .hevc ? "HEVC" : "H.264")"
+            self.streamInfo = "\(quality.label) \(pw)×\(ph) ・ \(codec == .hevc ? "HEVC" : "H.264")"
             self.updateDetail()
+            self.startStatsTimer()
         }
     }
 
     private var streamInfo = ""
+    private var statsTimer: Timer?
+    @Published var statsText = ""
 
     private func updateDetail() {
         guard connectedName != nil else { detailText = ""; return }
         let route = currentRoute.map { "\($0.label)経由 ・ " } ?? ""
         detailText = "\(route)\(streamInfo) ・ \(bitrateMbps)Mbps"
+    }
+
+    /// 1秒ごとに「送ったコマ数 / 回線待ちで間引いたコマ数」を表示
+    private func startStatsTimer() {
+        statsTimer?.invalidate()
+        statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self, let s = self.session else { return }
+            let st = s.takeStats()
+            let mbps = Double(st.bytes) * 8 / 1_000_000
+            var text = "送信 \(st.sent) fps ・ \(String(format: "%.0f", mbps)) Mbps"
+            if st.skipped > 0 { text += " ・ 回線待ちで間引き \(st.skipped)" }
+            self.statsText = text
+        }
     }
 
     private func applyBitrate() {
@@ -352,6 +389,9 @@ final class SenderController: ObservableObject {
     }
 
     private func teardown(reason: String?) {
+        statsTimer?.invalidate()
+        statsTimer = nil
+        statsText = ""
         session?.stop()
         session = nil
         virtualDisplay = nil  // ここでディスプレイが消える

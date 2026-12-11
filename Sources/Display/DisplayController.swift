@@ -16,6 +16,7 @@ final class DisplayController: ObservableObject {
     @Published var status = "MacBookの接続を待っています"
     @Published var connectedName: String?
     @Published var isHidden = false
+    @Published var statsText = ""
     @Published var forwardInput: Bool { didSet { UserDefaults.standard.set(forwardInput, forKey: "forwardInput"); applyForwardInput() } }
     @Published var launchAtLogin: Bool {
         didSet {
@@ -40,6 +41,11 @@ final class DisplayController: ObservableObject {
     private var lastParamBlob = Data()
     private var waitingKeyframe = true
     private var frameCount = 0
+    // 統計(netQueue で数えて、1秒ごとに main で表示)
+    private var secFrames = 0
+    private var secBytes = 0
+    private var secFailed = 0
+    private var statsTimer: Timer?
     private let debug = ProcessInfo.processInfo.environment["MACTOMAC_DEBUG"] == "1"
 
     private init() {
@@ -167,13 +173,15 @@ final class DisplayController: ObservableObject {
         guard let fmt = formatDesc, let sb = Self.makeSampleBuffer(payload, format: fmt) else { return }
         waitingKeyframe = false
         frameCount += 1
+        secFrames += 1
+        secBytes += data.count
         if debug && (frameCount == 1 || frameCount % 60 == 0) {
             NSLog("MacToMac Display: frames=\(frameCount) keyframe=\(keyframe) bytes=\(payload.count)")
         }
         DispatchQueue.main.async {
             guard let view = self.videoView else { return }
             if !view.enqueue(sb) {
-                self.netQueue.async { self.waitingKeyframe = true }
+                self.netQueue.async { self.waitingKeyframe = true; self.secFailed += 1 }
                 c.send(.keyframeRequest)
             }
         }
@@ -267,6 +275,20 @@ final class DisplayController: ObservableObject {
         present()
         conn?.send(.keyframeRequest)
 
+        statsTimer?.invalidate()
+        statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.netQueue.async {
+                let (f, b, failed) = (self.secFrames, self.secBytes, self.secFailed)
+                self.secFrames = 0; self.secBytes = 0; self.secFailed = 0
+                DispatchQueue.main.async {
+                    var t = "受信 \(f) fps ・ \(String(format: "%.0f", Double(b) * 8 / 1_000_000)) Mbps"
+                    if failed > 0 { t += " ・ 再生エラー \(failed)" }
+                    self.statsText = t
+                }
+            }
+        }
+
         if sleepAssertion == 0 {
             IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                         "MacToMac: MacBookの画面を表示中" as CFString, &sleepAssertion)
@@ -323,6 +345,9 @@ final class DisplayController: ObservableObject {
     }
 
     private func teardown() {
+        statsTimer?.invalidate()
+        statsTimer = nil
+        statsText = ""
         let c = conn
         conn = nil
         c?.close()
