@@ -6,10 +6,17 @@ Thunderbolt ケーブルを1本挿すと、iMac が自動で MacBook の画面�
 - **蓋を閉じている** → iMac がメイン画面
 - **蓋を開けている** → iMac が拡張画面
 
-| | アプリ | インストーラー | 入れる Mac |
-|---|---|---|---|
-| TX（送信） | MacToMac.app | `MacToMac-TX-<版>.pkg` | MacBook Pro |
-| RX（受信） | MacToMac Display.app | `MacToMac-RX-<版>.pkg` | iMac（Intel / Apple Silicon 両対応、macOS 13 以降） |
+## ダウンロード
+
+| | 入れる Mac | インストーラー（最新版） |
+|---|---|---|
+| <img src="Resources/icons/TX.png" width="48"> **TX（送信）** | MacBook Pro | [⬇︎ MacToMac-TX.pkg](https://github.com/pisukarii/mactomac/releases/latest/download/MacToMac-TX.pkg) |
+| <img src="Resources/icons/RX.png" width="48"> **RX（受信）** | iMac（Intel / Apple Silicon 両対応、macOS 13 以降） | [⬇︎ MacToMac-RX.pkg](https://github.com/pisukarii/mactomac/releases/latest/download/MacToMac-RX.pkg) |
+
+過去の版は [Releases](https://github.com/pisukarii/mactomac/releases) から。
+
+- TX → `/Applications/MacToMac.app`
+- RX → `/Applications/MacToMac Display.app`
 
 ## 仕組み
 
@@ -28,7 +35,7 @@ Thunderbolt ケーブルを1本挿すと、iMac が自動で MacBook の画面�
 
 ## インストール
 
-1. MacBook に `MacToMac-TX-*.pkg`、iMac に `MacToMac-RX-*.pkg` を入れる。
+1. 上のリンクから、MacBook に `MacToMac-TX.pkg`、iMac に `MacToMac-RX.pkg` を入れる。
    - 署名なしなので最初は止められる。右クリック →「開く」、またはシステム設定 →「プライバシーとセキュリティ」→「このまま開く」。
 2. MacBook で、メニューバーの MacToMac アイコンから
    - 「画面収録」と「アクセシビリティ」を許可

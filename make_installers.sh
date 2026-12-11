@@ -1,7 +1,7 @@
 #!/bin/bash
 # TX(MacBook 用・送信)と RX(iMac 用・受信)のインストーラー(.pkg)を作る
-#   dist/MacToMac-TX-<版>.pkg  → /Applications/MacToMac.app
-#   dist/MacToMac-RX-<版>.pkg  → /Applications/MacToMac Display.app
+#   dist/MacToMac-TX.pkg  → /Applications/MacToMac.app
+#   dist/MacToMac-RX.pkg  → /Applications/MacToMac Display.app
 set -euo pipefail
 export COPYFILE_DISABLE=1
 cd "$(dirname "$0")"
@@ -42,7 +42,7 @@ SH
     pkgbuild --analyze --root "$root" "$plist" >/dev/null
     /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$plist"
 
-    local out="$DIST/MacToMac-$kind-$VERSION.pkg"
+    local out="$DIST/MacToMac-$kind.pkg"
     pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" \
         --identifier "$identifier" --version "$VERSION" \
         --install-location /Applications "$out" >/dev/null

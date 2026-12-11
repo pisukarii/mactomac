@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 OUT=build
-VERSION=0.1.0
+VERSION=0.1.1
 mkdir -p "$OUT"
 
 echo "▶ 送信アプリ(arm64)をビルド"
@@ -17,12 +17,26 @@ echo "▶ 受信アプリ(Universal: Intel + Apple Silicon)をビルド"
 swift build -c release --product MacToMacDisplay --arch arm64 --arch x86_64
 DISPLAY_BIN="$(swift build -c release --product MacToMacDisplay --arch arm64 --arch x86_64 --show-bin-path)/MacToMacDisplay"
 
+# Resources/icons/<TX|RX>.png(1024px)から .icns を作る
+make_icns() {
+    local png="$1" out="$2"
+    local set="$(mktemp -d)/AppIcon.iconset"
+    mkdir -p "$set"
+    for s in 16 32 128 256 512; do
+        sips -z $s $s "$png" --out "$set/icon_${s}x${s}.png" >/dev/null
+        sips -z $((s*2)) $((s*2)) "$png" --out "$set/icon_${s}x${s}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$set" -o "$out"
+    rm -rf "$(dirname "$set")"
+}
+
 make_app() {
-    local name="$1" exe="$2" bin="$3" bundle_id="$4" desc="$5"
+    local name="$1" exe="$2" bin="$3" bundle_id="$4" desc="$5" icon="$6"
     local app="$OUT/$name.app"
     rm -rf "$app"
-    mkdir -p "$app/Contents/MacOS"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$bin" "$app/Contents/MacOS/$exe"
+    make_icns "Resources/icons/$icon.png" "$app/Contents/Resources/AppIcon.icns"
     cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -32,6 +46,7 @@ make_app() {
     <key>CFBundleName</key><string>$name</string>
     <key>CFBundleDisplayName</key><string>$name</string>
     <key>CFBundleExecutable</key><string>$exe</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -48,9 +63,9 @@ PLIST
 }
 
 make_app "MacToMac" "MacToMac" "$SENDER_BIN" \
-    "local.mactomac.sender" "iMacを見つけて画面を送るために使います"
+    "local.mactomac.sender" "iMacを見つけて画面を送るために使います" TX
 make_app "MacToMac Display" "MacToMacDisplay" "$DISPLAY_BIN" \
-    "local.mactomac.display" "MacBookからの画面を受け取るために使います"
+    "local.mactomac.display" "MacBookからの画面を受け取るために使います" RX
 
 # iMac に送りやすいよう zip も作る
 rm -f "$OUT/MacToMac Display.zip"
