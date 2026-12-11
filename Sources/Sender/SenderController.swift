@@ -3,6 +3,7 @@ import AppKit
 import Network
 import ScreenCaptureKit
 import ServiceManagement
+import SystemConfiguration
 import MacToMacShared
 
 private let debugEnabled = ProcessInfo.processInfo.environment["MACTOMAC_DEBUG"] == "1"
@@ -11,6 +12,65 @@ func debugLog(_ s: String) { if debugEnabled { NSLog("MacToMac: \(s)") } }
 enum Quality: String, CaseIterable, Identifiable {
     case retina, standard
     var id: String { rawValue }
+}
+
+/// iMac までの経路。数字が大きいほど速い。
+enum Route: Int, Comparable {
+    case loopback = 0, wifi = 1, lan = 2, thunderbolt = 3
+    static func < (a: Route, b: Route) -> Bool { a.rawValue < b.rawValue }
+
+    var label: String {
+        switch self {
+        case .thunderbolt: return "Thunderbolt"
+        case .lan: return "LANケーブル"
+        case .wifi: return "Wi-Fi"
+        case .loopback: return "このMac"
+        }
+    }
+
+    /// Thunderbolt Bridge を構成する en1/en2 など(LAN と見分けるため)
+    private static let thunderboltPorts: Set<String> = {
+        var names: Set<String> = []
+        for iface in (SCNetworkInterfaceCopyAll() as? [SCNetworkInterface]) ?? [] {
+            if let name = SCNetworkInterfaceGetBSDName(iface) as String?,
+               let display = SCNetworkInterfaceGetLocalizedDisplayName(iface) as String?,
+               display.contains("Thunderbolt") {
+                names.insert(name)
+            }
+        }
+        return names
+    }()
+
+    static func of(_ i: NWInterface) -> Route? {
+        let n = i.name
+        if n.hasPrefix("bridge") || thunderboltPorts.contains(n) { return .thunderbolt }
+        if i.type == .loopback { return .loopback }
+        if i.type == .wifi { return .wifi }
+        if i.type == .wiredEthernet && n.hasPrefix("en") { return .lan }
+        return nil  // VPN や仮想インターフェースは使わない
+    }
+}
+
+/// どの経路なら繋いでいいか
+enum ConnectMode: String, CaseIterable, Identifiable {
+    case thunderbolt, wired, any
+    var id: String { rawValue }
+
+    func allows(_ r: Route) -> Bool {
+        switch self {
+        case .thunderbolt: return r == .thunderbolt
+        case .wired: return r >= .lan
+        case .any: return true
+        }
+    }
+
+    var waitingText: String {
+        switch self {
+        case .thunderbolt: return "iMacは見えていますが、Thunderboltで繋がっていません"
+        case .wired: return "iMacは見えていますが、ケーブル（Thunderbolt / LAN）で繋がっていません"
+        case .any: return "iMacを探しています…"
+        }
+    }
 }
 
 /// MBP 側の司令塔。iMac を探す → つながったら仮想ディスプレイを作って送る → 切れたら片付ける。
@@ -28,7 +88,7 @@ final class SenderController: ObservableObject {
     @Published var lidSetupInstalled = false
 
     // 設定
-    @Published var thunderboltOnly: Bool { didSet { save(); restartBrowsing() } }
+    @Published var connectMode: ConnectMode { didSet { save(); if oldValue != connectMode { reconnect(); tryConnect() } } }
     @Published var quality: Quality { didSet { save(); if oldValue != quality { reconnect() } } }
     @Published var bitrateMbps: Int { didSet { save(); applyBitrate() } }
     @Published var keepAwakeWithLidClosed: Bool { didSet { save() } }
@@ -52,12 +112,19 @@ final class SenderController: ObservableObject {
     private let injector = InputInjector()
     private var retryTimer: Timer?
     private var started = false
+    private var currentRoute: Route?
 
     private init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["thunderboltOnly": true, "quality": Quality.retina.rawValue,
-                              "bitrateMbps": 60, "keepAwakeWithLidClosed": true])
-        thunderboltOnly = d.bool(forKey: "thunderboltOnly")
+        d.register(defaults: ["quality": Quality.retina.rawValue, "bitrateMbps": 60, "keepAwakeWithLidClosed": true])
+        if let raw = d.string(forKey: "connectMode"), let m = ConnectMode(rawValue: raw) {
+            connectMode = m
+        } else if d.object(forKey: "thunderboltOnly") != nil {
+            // 旧設定「Thunderboltの時だけ繋ぐ」から引き継ぐ
+            connectMode = d.bool(forKey: "thunderboltOnly") ? .thunderbolt : .any
+        } else {
+            connectMode = .wired
+        }
         quality = Quality(rawValue: d.string(forKey: "quality") ?? "") ?? .retina
         bitrateMbps = d.integer(forKey: "bitrateMbps")
         keepAwakeWithLidClosed = d.bool(forKey: "keepAwakeWithLidClosed")
@@ -82,7 +149,8 @@ final class SenderController: ObservableObject {
 
     private func save() {
         let d = UserDefaults.standard
-        d.set(thunderboltOnly, forKey: "thunderboltOnly")
+        d.set(connectMode.rawValue, forKey: "connectMode")
+        d.removeObject(forKey: "thunderboltOnly")
         d.set(quality.rawValue, forKey: "quality")
         d.set(bitrateMbps, forKey: "bitrateMbps")
         d.set(keepAwakeWithLidClosed, forKey: "keepAwakeWithLidClosed")
@@ -148,37 +216,45 @@ final class SenderController: ObservableObject {
         teardown(reason: nil)
     }
 
-    private func isThunderbolt(_ iface: NWInterface) -> Bool {
-        iface.name.hasPrefix("bridge")
+    /// 今の設定で使える、いちばん速い経路
+    private func bestCandidate() -> (NWBrowser.Result, NWInterface, Route)? {
+        var best: (NWBrowser.Result, NWInterface, Route)?
+        for r in results {
+            for iface in r.interfaces {
+                guard let route = Route.of(iface), connectMode.allows(route) else { continue }
+                if best == nil || route > best!.2 { best = (r, iface, route) }
+            }
+        }
+        return best
     }
 
     private func tryConnect() {
-        guard conn == nil else { return }
-        for r in results {
-            if thunderboltOnly {
-                if let iface = r.interfaces.first(where: isThunderbolt) {
-                    connect(to: r.endpoint, via: iface)
-                    return
-                }
-            } else {
-                connect(to: r.endpoint, via: nil)
-                return
+        let best = bestCandidate()
+        if conn != nil {
+            // Wi-Fi で繋がっている時にケーブルが挿されたら、速い方へ乗り換える
+            if connectedName != nil, let best, let current = currentRoute, best.2 > current {
+                debugLog("route upgrade: \(current.label) → \(best.2.label)")
+                teardown(reason: nil)
+                connect(to: best.0.endpoint, via: best.1, route: best.2)
             }
+            return
         }
-        if connectedName == nil {
-            status = results.isEmpty || thunderboltOnly == false
-                ? "iMacを探しています…"
-                : "iMacは見えていますが、Thunderboltで繋がっていません"
+        if let best {
+            connect(to: best.0.endpoint, via: best.1, route: best.2)
+        } else if connectedName == nil {
+            status = results.isEmpty ? "iMacを探しています…" : connectMode.waitingText
         }
     }
 
     // MARK: - 接続
 
-    private func connect(to endpoint: NWEndpoint, via iface: NWInterface?) {
+    private func connect(to endpoint: NWEndpoint, via iface: NWInterface, route: Route) {
         let params = makeMacToMacParameters()
-        if let iface { params.requiredInterface = iface }
+        params.requiredInterface = iface
         let c = FramedConnection(NWConnection(to: endpoint, using: params), queue: netQueue)
         conn = c
+        currentRoute = route
+        debugLog("connect via \(iface.name) (\(route.label))")
         status = "接続しています…"
         errorText = nil
 
@@ -257,15 +333,22 @@ final class SenderController: ObservableObject {
 
             self.connectedName = hello.name
             self.status = "\(hello.name) に表示中"
-            self.detailText = "\(hello.pointWidth)×\(hello.pointHeight)\(hiDPI ? "（Retina）" : "") ・ \(codec == .hevc ? "HEVC" : "H.264") ・ \(self.bitrateMbps)Mbps"
+            self.streamInfo = "\(hello.pointWidth)×\(hello.pointHeight)\(hiDPI ? "（Retina）" : "") ・ \(codec == .hevc ? "HEVC" : "H.264")"
+            self.updateDetail()
         }
+    }
+
+    private var streamInfo = ""
+
+    private func updateDetail() {
+        guard connectedName != nil else { detailText = ""; return }
+        let route = currentRoute.map { "\($0.label)経由 ・ " } ?? ""
+        detailText = "\(route)\(streamInfo) ・ \(bitrateMbps)Mbps"
     }
 
     private func applyBitrate() {
         session?.encoder.setBitrate(bitrateMbps * 1_000_000)
-        if let name = connectedName, !detailText.isEmpty {
-            status = "\(name) に表示中"
-        }
+        updateDetail()
     }
 
     private func teardown(reason: String?) {
@@ -274,6 +357,7 @@ final class SenderController: ObservableObject {
         virtualDisplay = nil  // ここでディスプレイが消える
         let c = conn
         conn = nil
+        currentRoute = nil
         c?.close()
         SleepControl.end()
         connectedName = nil

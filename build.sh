@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 OUT=build
-VERSION=0.1.1
+VERSION=0.1.2
 mkdir -p "$OUT"
 
 # 署名: キーチェーンに「MacToMac Self-Signed」証明書があればそれで署名する。

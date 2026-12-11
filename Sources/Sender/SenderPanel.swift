@@ -23,7 +23,17 @@ struct SenderPanel: View {
 
             Divider()
 
-            Toggle("Thunderboltケーブルの時だけ繋ぐ", isOn: $c.thunderboltOnly)
+            HStack {
+                Text("接続方法")
+                Spacer()
+                Picker("", selection: $c.connectMode) {
+                    Text("Thunderboltのみ").tag(ConnectMode.thunderbolt)
+                    Text("ケーブル（TB / LAN）").tag(ConnectMode.wired)
+                    Text("自動（Wi-Fiも可）").tag(ConnectMode.any)
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
 
             HStack {
                 Text("画質")

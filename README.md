@@ -29,7 +29,11 @@ Thunderbolt ケーブルを1本挿すと、iMac が自動で MacBook の画面�
   ← キーボード・マウス操作を再現 ←──────────────  iMac のキーボード・マウス操作
 ```
 
-- Mac 同士を Thunderbolt で繋ぐとできる「Thunderbolt Bridge」（ケーブル内の2台だけの LAN）で通信する。Wi-Fi・インターネットは通らない。
+- 通信経路は設定の「接続方法」で選ぶ（速い順に自動で選び、速い経路が繋がったら乗り換える）。
+  1. **Thunderbolt** … Mac 同士を Thunderbolt 3/4・USB4 ケーブルで直結（Thunderbolt Bridge）。いちばん速い
+  2. **LANケーブル** … MacBook 側は USB-C の LAN アダプタ / ハブ経由で、iMac の LAN ポートと直結、または同じルーターに接続
+  3. **Wi-Fi** … 「自動（Wi-Fiも可）」の時だけ。遅延は大きめ
+- インターネットには出ない（同じネットワーク内だけ）。
 - 相手探しは Bonjour（`_mactomac._tcp`）。ケーブルを挿せば自動で繋がり、抜けば元に戻る。
 - 蓋を閉じても止まらないよう、接続中だけ `pmset -a disablesleep 1` にする（切断で元に戻す）。
 
